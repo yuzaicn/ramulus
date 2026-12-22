@@ -720,6 +720,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "wb.add": "Nouveau",
   "wb.addMenu": "Nouveau projet ou ouvrir un dossier",
   "wb.showArchived": "Afficher les Agents archivés",
+  "wb.groupByDelegation": "Grouper les discussions par délégation",
   "wb.foldTree": "Replier l’arborescence des projets",
   "wb.restoreTree": "Rétablir l’arborescence des projets",
   "wb.expandAll": "Tout développer",

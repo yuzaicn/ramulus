@@ -981,6 +981,8 @@ export interface UiState {
   changeTab: Record<string, "changes" | "commits">;
   wbStatus: StatusFilter;
   wbSort: AgentSort;
+  // Until first choice, keep the desktop worktree view and the mobile grouped list.
+  groupByDelegation: boolean | null;
   showArchived: boolean;
   drafts: Record<string, string>;
   /** Persisted inline mention tokens keyed by composer target so atomic pills survive tab switches & reloads. */
@@ -1868,6 +1870,7 @@ const PERSISTED_KEY_MAP: Record<PersistedKey, true> = {
   changeTab: true,
   wbStatus: true,
   wbSort: true,
+  groupByDelegation: true,
   showArchived: true,
   submissions: true,
   planSubmissions: true,
@@ -2080,6 +2083,7 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
         ? Object.fromEntries(Object.entries(p.changeTab).filter(([, v]) => v === "changes" || v === "commits"))
         : current.changeTab,
     wbSort: isAgentSort(p.wbSort) ? p.wbSort : current.wbSort,
+    groupByDelegation: typeof p.groupByDelegation === "boolean" ? p.groupByDelegation : current.groupByDelegation,
     sbw: typeof p.sbw === "number" && Number.isFinite(p.sbw) ? Math.max(232, p.sbw) : current.sbw,
     rbw: typeof p.rbw === "number" && Number.isFinite(p.rbw) ? Math.max(248, p.rbw) : current.rbw,
     dest,
@@ -2206,6 +2210,7 @@ export function createUiStore(
     changeTab: {},
     wbStatus: "all",
     wbSort: DEFAULT_AGENT_SORT,
+    groupByDelegation: null,
     showArchived: false,
     drafts: loadPersistedDrafts(storageKey),
     draftTokens: loadPersistedDraftTokens(storageKey),

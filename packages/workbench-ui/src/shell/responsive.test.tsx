@@ -159,6 +159,36 @@ describe("responsive shell transitions and mobile-native UX", () => {
     }
   });
 
+  it("switches a delegated worktree chat between a phone card and its supervisor's children", async () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    try {
+      setViewport(390, 844);
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      const worker = () => screen.getByText("验证虚拟列表滚动修复");
+      const toggle = async (checked: boolean) => {
+        fireEvent.click(document.querySelector(".mob-sort-trigger")!);
+        const item = await screen.findByText("按派发关系显示子会话");
+        expect(item.closest("[aria-checked]")?.getAttribute("aria-checked")).toBe(String(checked));
+        fireEvent.click(item);
+      };
+      await toggle(true);
+      expect(worker().closest(".mob-agent-main")).toBeTruthy();
+      await toggle(false);
+      const supervisor = document.querySelector<HTMLElement>('[data-mobile-agent-id="a-wiki"]')!;
+      const children = within(supervisor).getByRole("button", { name: "3 个子会话" });
+      if (children.getAttribute("aria-expanded") === "false") fireEvent.click(children);
+      expect(worker().closest(".mob-subagent-row")?.textContent).toContain("rebuild-desktop-renderer");
+    } finally {
+      setViewport(prevW, prevH);
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("counts and lists only top-level Agents across phone status filters without surfacing level-2+ child Agents", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;

@@ -522,6 +522,55 @@ describe("rebuilt destination sidebars", () => {
     }
   });
 
+  it("toggles delegation nesting without moving the supervisor or duplicating its workers", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const snapshot = await client.snapshot();
+    const workspaces = snapshot.workspaces.map((ws) =>
+      ws.id === "w-renderer" ? { ...ws, createdByAgentId: "a-wiki" } : ws,
+    );
+    vi.spyOn(client, "snapshot").mockResolvedValue({ ...snapshot, workspaces });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      const worker = () => document.querySelector('[data-node="a:a-scroll"]')!;
+      const owner = () => document.querySelector('[data-node="a:a-wiki"]')!;
+      const toggle = async (checked: boolean) => {
+        fireEvent.click(document.querySelector('.sb-proj-head [aria-label="更多操作"]')!);
+        const item = await screen.findByRole("menuitemradio", { name: "按派发关系显示子会话" });
+        expect(item.getAttribute("aria-checked")).toBe(String(checked));
+        fireEvent.click(item);
+      };
+      const renderer = (await screen.findByRole("treeitem", { name: /^渲染器实验/ })).closest(".sb-ws-group")!;
+      expect(renderer.contains(owner())).toBe(true);
+      expect(renderer.contains(worker())).toBe(true);
+      await toggle(false);
+      await waitFor(() => expect(owner().closest(".sb-agent-node")?.contains(worker())).toBe(true));
+      expect(renderer.contains(owner())).toBe(false);
+      expect(document.querySelectorAll('[data-node="a:a-scroll"]')).toHaveLength(1);
+      expect(worker().textContent).toContain("rebuild-desktop-renderer");
+      const search = screen.getByRole("textbox", { name: "筛选 Agent 或工作区" });
+      fireEvent.change(search, { target: { value: "验证虚拟列表滚动修复" } });
+      await waitFor(() => expect(worker()).toBeTruthy());
+      fireEvent.change(search, { target: { value: "" } });
+      await waitFor(() => expect(owner()?.closest(".sb-agent-node")?.contains(worker())).toBe(true));
+      fireEvent.click(owner().querySelector(".row-chev")!);
+      expect(owner().querySelector(".kid-count")?.textContent).toBe("3");
+      fireEvent.click(owner().querySelector(".row-chev")!);
+      fireEvent.click(worker());
+      await waitFor(() =>
+        expect(document.querySelector('.tab[data-key="agent:a-scroll"][aria-selected="true"]')).toBeTruthy(),
+      );
+      await toggle(true);
+      const restored = (await screen.findByRole("treeitem", { name: /^渲染器实验/ })).closest(".sb-ws-group")!;
+      await waitFor(() => expect(restored.contains(worker())).toBe(true));
+      expect(restored.contains(owner())).toBe(true);
+      expect(owner().closest(".sb-agent-node")?.contains(worker())).toBe(false);
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it.each(["a-review", null, "missing"])(
     "shows only the recorded creator beside a populated worktree (creator %s)",
     async (createdByAgentId) => {

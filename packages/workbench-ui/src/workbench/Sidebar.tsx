@@ -98,7 +98,7 @@ import {
   buildAgentOwnershipIndex,
   formatWorktreeCreator,
   formatWorktreeOwnershipTooltip,
-  sidebarAgentWorktrees,
+  sidebarAgentLayout,
   summarizeOwnedSessions,
 } from "./model/agent-ownership.ts";
 import { type PendingFork, usePendingForks } from "./model/pending-forks.ts";
@@ -260,6 +260,7 @@ export const WorkbenchSidebarTop = memo(function WorkbenchSidebarTop() {
   const api = useShell();
   const t = useT();
   const agents = useSidebarAgents();
+  const groupByDelegation = useUi((s) => s.groupByDelegation ?? false);
   const projects = useHostTree((s) => s.projects);
   const workspaces = useHostTree((s) => s.workspaces);
   const terminals = useHostTree((s) => s.terminals);
@@ -277,7 +278,13 @@ export const WorkbenchSidebarTop = memo(function WorkbenchSidebarTop() {
     const projectsById = new Map(projects.map((project) => [project.id, project]));
     const workspacesById = new Map(workspaces.map((ws) => [ws.id, ws]));
     const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
-    const displayWorktrees = sidebarAgentWorktrees(agents, workspaces);
+    const displayWorktrees = sidebarAgentLayout(
+      agents,
+      workspaces,
+      undefined,
+      groupByDelegation,
+      showArchived,
+    ).displayWorktrees;
     const agentNeeds = agents.some((agent) => {
       if (!isTopLevelAgent(agent, agentsById)) return false;
       if ((!showArchived && agent.archived) || agentStatusFilter(agent) !== "needs") return false;
@@ -320,7 +327,18 @@ export const WorkbenchSidebarTop = memo(function WorkbenchSidebarTop() {
         (c.state === "handoff_waiting" || c.state === "stopped") &&
         matchesSessionQuery(c.workspaceId, [c.id, c.name, c.target.label, c.target.appName, c.target.detail]),
     );
-  }, [agents, browserSessions, computerSessions, filterText, projects, query, showArchived, terminals, workspaces]);
+  }, [
+    agents,
+    browserSessions,
+    computerSessions,
+    filterText,
+    projects,
+    query,
+    showArchived,
+    terminals,
+    workspaces,
+    groupByDelegation,
+  ]);
 
   const segs: SegmentOption<StatusFilter>[] = useMemo(
     () => [
@@ -552,6 +570,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
   const filterText = useDeferredValue(rawQ);
   const q = filterText.toLowerCase();
   const status = useUi((s) => s.wbStatus);
+  const groupByDelegation = useUi((s) => s.groupByDelegation ?? false);
   const sort = useUi((s) => s.wbSort);
   const sidebarOrder = useUi((s) => s.prefs.sidebarOrder);
   const showArchived = useUi((s) => s.showArchived);
@@ -761,16 +780,21 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
     return () => window.removeEventListener("blur", onBlur);
   }, [setSidebarHoverPaused]);
 
-  const displayWorktrees = useMemo(() => sidebarAgentWorktrees(agents, workspaces), [agents, workspaces]);
+  const filtering = Boolean(q || status !== "all");
+  const { displayWorktrees, delegatedParents } = useMemo(
+    () => sidebarAgentLayout(agents, workspaces, filtering ? undefined : assignments, groupByDelegation, showArchived),
+    [agents, workspaces, assignments, groupByDelegation, showArchived, filtering],
+  );
+  const workspacesById = useMemo(() => new Map(workspaces.map((ws) => [ws.id, ws])), [workspaces]);
   const idx = useMemo(
-    () => indexAgents(agents, sort, sidebarOrder.agents, recentTimestamps, assignments, displayWorktrees),
-    [agents, sort, sidebarOrder.agents, recentTimestamps, assignments, displayWorktrees],
+    () =>
+      indexAgents(agents, sort, sidebarOrder.agents, recentTimestamps, assignments, displayWorktrees, delegatedParents),
+    [agents, sort, sidebarOrder.agents, recentTimestamps, assignments, displayWorktrees, delegatedParents],
   );
   const orderedProjects = useMemo(
     () => sortProjects(projects, sidebarOrder.projects),
     [projects, sidebarOrder.projects],
   );
-  const filtering = Boolean(q || status !== "all");
   const hasCustomOrder = useMemo(() => hasCustomSidebarOrder(sidebarOrder), [sidebarOrder]);
 
   const setDropTarget = useCallback((next: SidebarDropTarget | null) => {
@@ -1057,6 +1081,11 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
                 label: t("wb.showArchived"),
                 checked: showArchived,
                 run: () => api.ui.getState().set((s) => ({ showArchived: !s.showArchived })),
+              },
+              {
+                label: t("wb.groupByDelegation"),
+                checked: groupByDelegation,
+                run: () => api.ui.getState().set((s) => ({ groupByDelegation: !s.groupByDelegation })),
               },
               { sep: true },
               {
@@ -1606,7 +1635,10 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
     const crossOutTone = crossOutAttention ? "is-att" : crossOutActive.length > 0 ? "is-run" : "is-done";
     const crossOutCount = crossOutActive.length > 0 ? crossOutActive.length : crossOutNonCancelled.length;
     const crossIn = crossAssignments.incoming.get(agent.id);
-    const crossInParent = crossIn ? idx.byId.get(crossIn.fromAgent.agentId) : undefined;
+    const crossInParent = crossIn
+      ? idx.byId.get(delegatedParents.get(agent.id) ?? crossIn.fromAgent.agentId)
+      : undefined;
+    const executionWs = delegatedParents.has(agent.id) ? workspacesById.get(agent.workspaceId) : undefined;
 
     const nativeSub = agent.nativeSubagent ?? null;
     const subRole = nativeSub?.role?.trim() || null;
@@ -1648,13 +1680,26 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
           <button
             type="button"
             className="sb-orch-pill is-in"
-            title={t("orch.fromSupervisor", { title: crossInParent?.title ?? crossIn.fromAgent.agentId })}
+            title={[
+              executionWs?.branch ?? executionWs?.name,
+              t("orch.fromSupervisor", { title: crossInParent?.title ?? crossIn.fromAgent.agentId }),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            aria-label={t("orch.fromSupervisor", { title: crossInParent?.title ?? crossIn.fromAgent.agentId })}
             onClick={(ev) => {
               ev.stopPropagation();
-              api.openTab(agentKey(crossIn.fromAgent.agentId), { dest: "workbench", beside: true });
+              api.openTab(agentKey(crossInParent?.id ?? crossIn.fromAgent.agentId), {
+                dest: "workbench",
+                beside: true,
+              });
             }}
           >
-            <span>{t("orch.fromSupervisor", { title: crossInParent?.title ?? crossIn.fromAgent.agentId })}</span>
+            <span>
+              {executionWs?.branch ??
+                executionWs?.name ??
+                t("orch.fromSupervisor", { title: crossInParent?.title ?? crossIn.fromAgent.agentId })}
+            </span>
           </button>
         ) : null}
         {fork ? (

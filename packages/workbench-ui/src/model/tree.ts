@@ -163,15 +163,16 @@ export function indexAgents(
   recentUpdatedAt?: ReadonlyMap<string, number>,
   assignments?: readonly Assignment[],
   rootWorkspaces?: ReadonlyMap<string, string>,
+  delegatedParents?: ReadonlyMap<string, string>,
 ): AgentIndex {
   const byId = new Map(agents.map((a) => [a.id, a]));
   const kids = new Map<string, Agent[]>();
   const crossKids = new Map<string, CrossKidEntry[]>();
   const roots = new Map<string, Agent[]>();
   for (const a of agents) {
-    const topLevel = isTopLevelAgent(a, byId);
-    const map = topLevel ? roots : kids;
-    const k = topLevel ? (rootWorkspaces?.get(a.id) ?? a.workspaceId) : (a.parentId as string);
+    const parent = isTopLevelAgent(a, byId) ? delegatedParents?.get(a.id) : a.parentId;
+    const map = parent ? kids : roots;
+    const k = parent ?? rootWorkspaces?.get(a.id) ?? a.workspaceId;
     const list = map.get(k);
     if (list) list.push(a);
     else map.set(k, [a]);
@@ -184,7 +185,7 @@ export function indexAgents(
       const toId = asgn.toAgent?.agentId;
       if (!toId || toId === fromId) continue;
       const target = byId.get(toId);
-      if (!target || target.parentId === fromId) continue;
+      if (!target || target.parentId === fromId || delegatedParents?.has(toId)) continue;
       const active = !TERMINAL_ASSIGNMENT_STATUSES.has(asgn.status);
       let seen = seenByParent.get(fromId);
       if (!seen) {

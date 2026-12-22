@@ -714,6 +714,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "wb.add": "Novo",
   "wb.addMenu": "Novo projeto ou abrir pasta",
   "wb.showArchived": "Mostrar agentes arquivados",
+  "wb.groupByDelegation": "Agrupar conversas por delegação",
   "wb.foldTree": "Recolher árvore de projetos",
   "wb.restoreTree": "Restaurar árvore de projetos",
   "wb.expandAll": "Expandir tudo",

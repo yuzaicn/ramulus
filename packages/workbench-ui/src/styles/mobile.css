@@ -2065,7 +2065,7 @@ button.mob-title-btn:active {
 
 .mob-subagents-toggle {
   width: 100%;
-  min-height: 36px;
+  min-height: 44px;
   padding: 6px 13px;
   display: flex;
   align-items: center;
@@ -2097,7 +2097,7 @@ button.mob-title-btn:active {
 
 .mob-subagent-row {
   width: 100%;
-  min-height: 40px;
+  min-height: 44px;
   padding: 7px 10px;
   border-radius: var(--radius-nav);
   background: var(--stage-card);
@@ -2123,6 +2123,18 @@ button.mob-title-btn:active {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/* A long branch name must not push the conversation title off the row. */
+.mob-subagent-copy.with-worktree {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 2px;
+}
+
+.mob-subagent-copy.with-worktree > span {
+  max-width: 100%;
 }
 
 .mob-subagent-title {

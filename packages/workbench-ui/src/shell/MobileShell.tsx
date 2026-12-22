@@ -114,7 +114,7 @@ import { openWorkspaceIdentityDialog } from "../workbench/IdentityPickerDialog.t
 import { agentKey, keyArg, keyType, termKey } from "../workbench/keys.ts";
 import { useAgentLabel } from "../workbench/labels.ts";
 import { NewAgentDraft } from "../workbench/lazy-surfaces.ts";
-import { sidebarAgentWorktrees, summarizeOwnedSessions } from "../workbench/model/agent-ownership.ts";
+import { sidebarAgentLayout, summarizeOwnedSessions } from "../workbench/model/agent-ownership.ts";
 import { localizePermissionOption } from "../workbench/model/approval-guidance.ts";
 import { sameCrumbName } from "../workbench/model/crumb.ts";
 import {
@@ -304,9 +304,11 @@ function MobileScopeSheet({ close, mode = "scope" }: { close: () => void; mode?:
     return activeWorkspaces.filter((w) => api.host.directory?.sourceForWorkspace(w.id)?.key === effectiveHostFilter);
   }, [activeWorkspaces, effectiveHostFilter, api.host.directory]);
 
+  const assignments = useHostTree((s) => s.assignments);
+  const groupByDelegation = useUi((s) => s.groupByDelegation ?? true);
   const agentCountByWs = useMemo(() => {
     const map = new Map<string, { total: number; att: number }>();
-    const displayWorktrees = sidebarAgentWorktrees(agents, workspaces);
+    const { displayWorktrees } = sidebarAgentLayout(agents, workspaces, assignments, groupByDelegation, false);
     for (const a of agents) {
       if (a.archived) continue;
       const displayId = displayWorktrees.get(a.id) ?? a.workspaceId;
@@ -316,7 +318,7 @@ function MobileScopeSheet({ close, mode = "scope" }: { close: () => void; mode?:
       map.set(displayId, cur);
     }
     return map;
-  }, [agents, workspaces]);
+  }, [agents, workspaces, assignments, groupByDelegation]);
 
   const totalAgents = useMemo(() => {
     const allowed = new Set(activeWorkspaces.map((w) => w.id));
@@ -1846,6 +1848,9 @@ export function MobileSubStrip({ activeKey }: { activeKey?: string | null }) {
 }
 
 function MobileSubAgentRow({ sub, label }: { sub: Agent; label: ReturnType<typeof useAgentLabel> }) {
+  const executionWs = useHostTree((s) =>
+    sub.parentId ? undefined : s.workspaces.find((ws) => ws.id === sub.workspaceId),
+  );
   const api = useShell();
   const rowRef = useRef<HTMLButtonElement>(null);
   const displayAgent = agentForList(sub);
@@ -1897,8 +1902,11 @@ function MobileSubAgentRow({ sub, label }: { sub: Agent; label: ReturnType<typeo
       <span className="mob-subagent-mark">
         <AgentMark agent={displayAgent} label={label.mark(displayAgent)} stateLabel={label.state(displayAgent)} />
       </span>
-      <span className="mob-subagent-copy">
+      <span className={executionWs ? "mob-subagent-copy with-worktree" : "mob-subagent-copy"}>
         <span className="mob-subagent-title ell">{sub.title}</span>
+        {executionWs ? (
+          <span className="mob-subagent-role mono ell">{executionWs.branch ?? executionWs.name}</span>
+        ) : null}
         {subRole && subRole.toLowerCase() !== sub.title.trim().toLowerCase() ? (
           <span className="mob-subagent-role mono">{subRole}</span>
         ) : null}
@@ -2676,20 +2684,7 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
   const welcomeDismissed = useUi((s) => Boolean(s.seenHints["mobile.welcomeBanner"]));
   const rightSheet = useUi((s) => s.rightSheet);
 
-  const assignmentsByFromAgent = useMemo(() => {
-    const map = new Map<string, string[]>();
-    for (const asgn of assignments ?? []) {
-      if (asgn.status === "cancelled" || !asgn.toAgent?.agentId) continue;
-      const fromId = asgn.fromAgent.agentId;
-      let list = map.get(fromId);
-      if (!list) {
-        list = [];
-        map.set(fromId, list);
-      }
-      list.push(asgn.toAgent.agentId);
-    }
-    return map;
-  }, [assignments]);
+  const groupByDelegation = useUi((s) => s.groupByDelegation ?? true);
 
   const activeWsId = wsId ?? workspaces.find((w) => !w.archived)?.id ?? null;
   const targetWsId = mobileScopeAll ? null : activeWsId;
@@ -2746,7 +2741,10 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
     );
   }, [projects, workspaces, sidebarOrder.projects, sidebarOrder.workspaces]);
 
-  const displayWorktrees = useMemo(() => sidebarAgentWorktrees(agents, workspaces), [agents, workspaces]);
+  const { displayWorktrees, delegatedParents } = useMemo(
+    () => sidebarAgentLayout(agents, workspaces, assignments, groupByDelegation, showArchived),
+    [agents, workspaces, assignments, groupByDelegation, showArchived],
+  );
   const attentionWsIds = useMemo(() => {
     const set = new Set<string>();
     for (const a of agents) {
@@ -2772,8 +2770,17 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
   const allAgentsById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
 
   const idx = useMemo(
-    () => indexAgents(scopedAgents, sort, sidebarOrder.agents, recentTimestamps, assignments, displayWorktrees),
-    [scopedAgents, sort, sidebarOrder.agents, recentTimestamps, assignments, displayWorktrees],
+    () =>
+      indexAgents(
+        scopedAgents,
+        sort,
+        sidebarOrder.agents,
+        recentTimestamps,
+        assignments,
+        displayWorktrees,
+        delegatedParents,
+      ),
+    [scopedAgents, sort, sidebarOrder.agents, recentTimestamps, assignments, displayWorktrees, delegatedParents],
   );
   const rootAgents = useMemo(() => {
     const entries = [...idx.roots.entries()];
@@ -2788,31 +2795,16 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
     return allRoots;
   }, [idx, sort, railWorkspaces, recentTimestamps, showArchived]);
 
-  const displayRootAgents = useMemo(() => {
-    if (!mobileScopeAll || !assignments?.length) return rootAgents;
-    const visibleRootIds = new Set(rootAgents.map((a) => a.id));
-    const nestedCrossIds = new Set<string>();
-    for (const asgn of assignments) {
-      if (asgn.scope === "same-workspace" || asgn.status === "cancelled") continue;
-      const fromId = asgn.fromAgent.agentId;
-      const toId = asgn.toAgent?.agentId;
-      if (!toId || toId === fromId || !visibleRootIds.has(fromId) || !visibleRootIds.has(toId)) continue;
-      nestedCrossIds.add(toId);
-    }
-    if (!nestedCrossIds.size) return rootAgents;
-    return rootAgents.filter((a) => !nestedCrossIds.has(a.id));
-  }, [assignments, mobileScopeAll, rootAgents]);
-
   const { allCount, byStatus } = useMemo(() => {
     const byStatus: Record<Exclude<StatusFilter, "all">, Agent[]> = { needs: [], progress: [], done: [] };
-    for (const agent of displayRootAgents) {
+    for (const agent of rootAgents) {
       const filter = agentStatusFilter(agent);
       if (filter) byStatus[filter].push(agent);
     }
-    return { allCount: displayRootAgents.length, byStatus };
-  }, [displayRootAgents]);
+    return { allCount: rootAgents.length, byStatus };
+  }, [rootAgents]);
 
-  const visible = status === "all" ? displayRootAgents : byStatus[status];
+  const visible = status === "all" ? rootAgents : byStatus[status];
 
   const filters: { id: StatusFilter; label: string; count: number; att?: boolean }[] = [
     { id: "all", label: t("wb.status.all"), count: allCount },
@@ -2932,8 +2924,7 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
     if (status !== "all") return result;
     for (const agent of visible) {
       const directKids = visibleKids(idx, agent.id, showArchived);
-      const assignedIds = assignmentsByFromAgent.get(agent.id);
-      if (directKids.length === 0 && !assignedIds) {
+      if (!directKids.length) {
         result.set(agent.id, EMPTY_SUB_AGENTS);
         continue;
       }
@@ -2947,18 +2938,10 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
         }
       };
       collectDescendants(agent.id);
-      if (assignedIds) {
-        for (const targetId of assignedIds) {
-          const target = allAgentsById.get(targetId);
-          if (target && (showArchived || !target.archived) && !subAgentMap.has(target.id)) {
-            subAgentMap.set(target.id, target);
-          }
-        }
-      }
       result.set(agent.id, subAgentMap.size > 0 ? [...subAgentMap.values()] : EMPTY_SUB_AGENTS);
     }
     return result;
-  }, [status, visible, idx, showArchived, assignmentsByFromAgent, allAgentsById]);
+  }, [status, visible, idx, showArchived]);
 
   return (
     <section
@@ -3232,6 +3215,11 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
                             icon: "archive",
                             checked: showArchived,
                             run: () => api.ui.getState().set((s) => ({ showArchived: !s.showArchived })),
+                          },
+                          {
+                            label: t("wb.groupByDelegation"),
+                            checked: groupByDelegation,
+                            run: () => api.ui.getState().set(() => ({ groupByDelegation: !groupByDelegation })),
                           },
                         ])
                       }

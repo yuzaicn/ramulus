@@ -1,10 +1,12 @@
 import type { Agent, Assignment, BrowserSession, ComputerSession, TerminalInfo, Workspace } from "@ramulus/core";
 import { describe, expect, it } from "vitest";
+import { createFixtureState } from "../../fixtures/fixture-data.ts";
 import type { T } from "../../i18n.tsx";
 import {
   buildAgentOwnershipIndex,
   formatWorktreeOwnershipTooltip,
   resolveAgentById,
+  sidebarAgentLayout,
   sidebarAgentWorktrees,
   summarizeOwnedSessions,
 } from "./agent-ownership.ts";
@@ -54,6 +56,23 @@ function makeAgent(overrides: Partial<Agent> & Pick<Agent, "id" | "title">): Age
 }
 
 describe("agent-ownership index", () => {
+  it("keeps delegated workers reachable across missing, cancelled, archived and cyclic links", () => {
+    const { agents, workspaces, assignments } = createFixtureState();
+    const link = assignments.find((a) => a.id === "asgn-scroll")!;
+    const parent = agents.find((a) => a.id === "a-wiki")!;
+    const child = agents.find((a) => a.id === "a-scroll")!;
+    const layout = (rows: Agent[], links: Assignment[] = [link]) =>
+      sidebarAgentLayout(rows, workspaces, links, true, false);
+    const rows = [parent, child];
+    expect(layout(rows).displayWorktrees.get(child.id)).toBe(parent.workspaceId);
+    expect(layout([child]).delegatedParents.size).toBe(0);
+    expect(layout([{ ...parent, archived: true }, child]).delegatedParents.size).toBe(0);
+    expect(layout(rows, [{ ...link, status: "cancelled" }]).delegatedParents.size).toBe(0);
+    expect(layout(rows, [{ ...link, scope: "cross-host" }]).delegatedParents.size).toBe(0);
+    const reverse = { ...link, fromAgent: link.toAgent!, toAgent: link.fromAgent };
+    expect(layout(rows, [link, reverse]).delegatedParents.size).toBeLessThan(2);
+  });
+
   it("shows explicit sibling links without duplicating a conversation or changing its checkout", () => {
     const git = {
       repoKey: "1".repeat(16),

@@ -29,6 +29,20 @@ function restore(root: unknown, focus = "saved") {
 
 afterEach(() => localStorage.removeItem(key));
 
+it("remembers explicit delegation grouping choices and ignores corrupt preferences", () => {
+  localStorage.setItem(key, JSON.stringify({ state: { groupByDelegation: "false" }, version: 1 }));
+  const store = createUiStore(key);
+  expect(store.getState().groupByDelegation).toBeNull();
+  for (const groupByDelegation of [true, false]) {
+    store.getState().set(() => ({ groupByDelegation }));
+    store.flush?.();
+    const restored = createUiStore(key);
+    expect(restored.getState().groupByDelegation).toBe(groupByDelegation);
+    restored.dispose();
+  }
+  store.dispose();
+});
+
 describe("saved window groups", () => {
   it.each([null, { kind: "split", a: null, b: null }, { kind: "pane", tabs: 42 }, { kind: "unknown" }])(
     "seeds only the unrecoverable workspace for %j",

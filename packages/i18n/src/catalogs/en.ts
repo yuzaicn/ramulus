@@ -718,6 +718,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "wb.add": "New",
   "wb.addMenu": "New project or open folder",
   "wb.showArchived": "Show archived Agents",
+  "wb.groupByDelegation": "Group chats by delegation",
   "wb.foldTree": "Fold project tree",
   "wb.restoreTree": "Restore project tree",
   "wb.expandAll": "Expand all",

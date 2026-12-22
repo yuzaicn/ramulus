@@ -11,7 +11,7 @@ import {
   type Workspace,
 } from "@ramulus/core";
 import type { T } from "../../i18n.tsx";
-import { agentStatusFilter } from "../../model/tree.ts";
+import { agentStatusFilter, resolveLatestCoordinationAssignment } from "../../model/tree.ts";
 import {
   type RuntimeSessionView,
   sortRuntimeSessions,
@@ -88,6 +88,66 @@ export function resolveAgentById(
 function linkedWorktreeAgent(ws: Workspace, agents: Map<string, Agent>, homes: Map<string, Workspace>) {
   const agent = ws.linkedAgentId && agents.get(ws.linkedAgentId);
   return agent && canLinkWorktreeAgent(ws, agent, homes.get(agent.workspaceId)) ? agent : null;
+}
+
+/** Change only navigation. Tabs and commands always use the Agent's execution workspace. */
+export function sidebarAgentLayout(
+  agents: readonly Agent[],
+  workspaces: readonly Workspace[],
+  assignments: readonly Assignment[] | undefined,
+  groupByDelegation: boolean,
+  showArchived: boolean,
+) {
+  const delegatedParents = new Map<string, string>();
+  if (!groupByDelegation) return { displayWorktrees: sidebarAgentWorktrees(agents, workspaces), delegatedParents };
+  const displayWorktrees = new Map<string, string>();
+  if (!assignments?.length) return { displayWorktrees, delegatedParents };
+
+  const byId = new Map(agents.map((agent) => [agent.id, agent]));
+  const homes = new Map(workspaces.filter((ws) => !ws.archived && ws.role !== "companion").map((ws) => [ws.id, ws]));
+  const incoming = new Map<string, Assignment[]>();
+  for (const assignment of assignments) {
+    const id = assignment.toAgent?.agentId;
+    if (
+      !id ||
+      assignment.status === "cancelled" ||
+      assignment.scope === "cross-host" ||
+      assignment.scope === "same-workspace"
+    )
+      continue;
+    const list = incoming.get(id);
+    if (list) list.push(assignment);
+    else incoming.set(id, [assignment]);
+  }
+  for (const [id, list] of incoming) {
+    const child = byId.get(id);
+    if (!child || child.parentId || (!showArchived && child.archived)) continue;
+    const parentId = resolveLatestCoordinationAssignment(child, list)?.fromAgent.agentId;
+    const parent = parentId && byId.get(parentId);
+    if (!parent) continue;
+    const source = homes.get(parent.workspaceId);
+    const target = homes.get(child.workspaceId);
+    if (!source || !target || source.hostId !== target.hostId || source.projectId !== target.projectId) continue;
+    delegatedParents.set(id, parent.id);
+  }
+
+  // Break cycles and keep workers reachable if an ancestor is hidden or missing in a partial snapshot.
+  for (const agent of agents) {
+    if (!agent.parentId && !delegatedParents.has(agent.id)) continue;
+    let root = agent;
+    const seen = new Set<string>();
+    let parentId = root.parentId ?? delegatedParents.get(root.id);
+    while (parentId) {
+      seen.add(root.id);
+      const parent = byId.get(parentId);
+      if (!parent || !homes.has(parent.workspaceId) || seen.has(parent.id) || (!showArchived && parent.archived)) break;
+      root = parent;
+      parentId = root.parentId ?? delegatedParents.get(root.id);
+    }
+    if (parentId) delegatedParents.delete(agent.id);
+    else if (root.workspaceId !== agent.workspaceId) displayWorktrees.set(agent.id, root.workspaceId);
+  }
+  return { displayWorktrees, delegatedParents };
 }
 
 /** Place each conversation tree once, without changing the workspace used to open its tabs. */
